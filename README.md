@@ -7,9 +7,9 @@ no dependencies, no JavaScript framework.
 
 - **`main`** is what is published. Every page on it is finished.
 - **`drafts`** carries the full working state, including pages that are not
-  ready: `book.html`, `poetry.html`, `music.html`,
-  `writing/relational-foundation-models.html`, and `writing/hello-world.html`
-  (the post template).
+  live: `building.html`, `reading.html`, `book.html`, `poetry.html`,
+  `music.html`, `writing/relational-foundation-models.html`, and
+  `writing/hello-world.html` (the post template).
 
 To bring a page live, finish it on `drafts`, then cherry-pick or merge it to
 `main` and add it back to the nav (see below).
@@ -18,8 +18,6 @@ To bring a page live, finish it on `drafts`, then cherry-pick or merge it to
 
 ```
 index.html            homepage: About, News, Research, Writing, Life & Misc
-building.html         standing page: what I'm building, and why
-reading.html          standing page: books and what I took from them
 writing/index.html    essay archive
 writing/*.html        one file per essay
 style.css             everything; edit the :root variables to restyle
