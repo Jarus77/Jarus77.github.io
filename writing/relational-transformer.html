@@ -1,0 +1,689 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Relational Transformer: what survives when the schema changes &middot; Suraj Prasad</title>
+<meta name="description" content="A from-scratch walkthrough of the Relational Transformer (Ranjan et al., ICLR 2026): why every schema-specific model can't leave home, the cell token, the four attention masks, and where zero-shot transfer actually comes from.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../style.css">
+<link rel="icon" href="../assets/profile.jpg">
+</head>
+
+<body>
+<article class="essay">
+
+  <p class="subnav">
+    <a href="../">Home</a><span class="sep">/</span>
+    <a href="./">Writing</a><span class="sep">/</span>
+    <a href="../book.html">Book</a><span class="sep">/</span>
+    <a href="../poetry.html">Poetry</a><span class="sep">/</span>
+    <a href="../building.html">Building</a><span class="sep">/</span>
+    <a href="../music.html">Music</a><span class="sep">/</span>
+    <a href="../reading.html">Reading</a>
+  </p>
+
+  <h1>The Relational Transformer: what survives when the schema changes</h1>
+  <p class="meta">
+    2026 &middot; notes from working through the paper &middot;
+    paper: <a href="https://arxiv.org/abs/2510.06377">Ranjan et al., ICLR 2026</a>
+  </p>
+
+  <p class="lede">
+    <a href="relgnn.html">RelGNN</a> ended as the best model <em>for one schema</em>. Feed it a
+    database it has never seen and it doesn't predict badly; it <strong>cannot run</strong>.
+    This paper asks what's left when you delete every parameter that knows your schema, and the
+    answer is a 22-million-parameter model that reads unseen databases better than a 27-billion-parameter
+    language model burning a hundred thousand times the compute. The ablations then confess
+    something uncomfortable about <em>why</em>.
+  </p>
+
+  <figure class="slide">
+    <img src="../assets/rt/02-teaser.png" alt="A bar chart: RT with 22 million parameters at 90.3 percent of fully-supervised AUROC, versus Gemma3 with 27 billion parameters at 83.7 percent.">
+    <figcaption>
+      Percentage of fully-supervised AUROC, with no training on the target database. The 22M model
+      beats the 27B one, and the giant pays roughly 100,000× more compute per prediction, because
+      it must also chew through the database printed out as text.
+    </figcaption>
+  </figure>
+
+  <p>
+    Same method as last time: rebuild every idea from scratch and find out where it breaks. This
+    one took longer than the previous paper, because the method has two genuinely separate halves
+    and the ablations are the intellectual payoff rather than an appendix.
+  </p>
+
+  <h2>The toy, and its twin</h2>
+
+  <p>
+    Everything runs on <strong>TinyShop</strong>: two customers, three transactions, two products.
+    Here it is in full.
+  </p>
+
+  <div class="schema">
+
+    <div class="tbl" style="--tc: var(--t-driver)">
+      <div class="tbl-name">customers <span class="tbl-role">entity</span></div>
+      <table>
+        <thead><tr><th>cust_id</th><th>name</th><th>signup</th></tr></thead>
+        <tbody>
+          <tr><td class="pk">c1</td><td>Alice</td><td>Nov 2</td></tr>
+          <tr><td class="pk">c2</td><td>Bob</td><td>Jan 20</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="tbl" style="--tc: var(--t-race)">
+      <div class="tbl-name">products <span class="tbl-role">resource</span></div>
+      <table>
+        <thead><tr><th>prod_id</th><th>name</th><th>price</th></tr></thead>
+        <tbody>
+          <tr><td class="pk">p1</td><td>iPhone</td><td>999</td></tr>
+          <tr><td class="pk">p2</td><td>AirPods</td><td>199</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="tbl wide" style="--tc: var(--t-constructor)">
+      <div class="tbl-name">transactions <span class="tbl-role">event · 2 FK</span></div>
+      <table>
+        <thead><tr><th>txn_id</th><th class="fk">cust_id</th><th class="fk">prod_id</th><th>date</th></tr></thead>
+        <tbody>
+          <tr><td class="pk">t1</td><td class="fk">c1</td><td class="fk">p1</td><td>Jan 3</td></tr>
+          <tr><td class="pk">t2</td><td class="fk">c1</td><td class="fk">p2</td><td>Feb 10</td></tr>
+          <tr><td class="pk">t3</td><td class="fk">c2</td><td class="fk">p1</td><td>Mar 7</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="tbl wide" style="--tc: var(--t-task)">
+      <div class="tbl-name">churn-task <span class="tbl-role">stapled on · not part of the database</span></div>
+      <table>
+        <thead><tr><th>row</th><th class="fk">cust_id</th><th>date</th><th>churn</th></tr></thead>
+        <tbody>
+          <tr><td class="pk">T1</td><td class="fk">c1</td><td>Nov 30</td><td>yes</td></tr>
+          <tr><td class="pk">T2</td><td class="fk">c1</td><td>Dec 31</td><td>no</td></tr>
+          <tr><td class="pk">T3</td><td class="fk">c1</td><td>Jan 31</td><td>no</td></tr>
+          <tr><td class="pk">T4</td><td class="fk">c2</td><td>Jan 31</td><td>yes</td></tr>
+          <tr><td class="pk">T5</td><td class="fk">c1</td><td>Feb 28</td><td class="accent">[MASK]</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+  </div>
+
+  <p class="schema-key">
+    <span><strong>bold</strong> = primary key</span>
+    <span>shaded ↗ = foreign key</span>
+    <span>churn = no purchase in the month that followed</span>
+  </p>
+
+  <p>
+    Check the purple table against the shop and every label is verifiable. Alice bought nothing in
+    December, so her Nov 30 row says <em>yes, churned</em>; she bought on Jan 3 and Feb 10, so the
+    next two say <em>no</em>. Bob's one row: end of January, and his only purchase is Mar 7, so
+    <em>yes</em>. The last row is the question we're asking, and it is
+    <strong>a masked cell in a table</strong>. Hold that thought; it is the whole design.
+  </p>
+
+  <p>
+    And the twin, <strong>TinyLibrary</strong>. Same structure, people and events and things, and
+    <em>not one shared column name</em>. This is the on-screen version of "a database the model has
+    never seen."
+  </p>
+
+  <div class="schema">
+    <div class="tbl" style="--tc: var(--t-gold)">
+      <div class="tbl-name">members <span class="tbl-role">never seen</span></div>
+      <table>
+        <thead><tr><th>member_id</th><th>name</th><th>joined</th></tr></thead>
+        <tbody>
+          <tr><td class="pk">m1</td><td>Carol</td><td>Dec 1</td></tr>
+          <tr><td class="pk">m2</td><td>Dan</td><td>Feb 4</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="tbl" style="--tc: var(--t-gold)">
+      <div class="tbl-name">books <span class="tbl-role">never seen</span></div>
+      <table>
+        <thead><tr><th>book_id</th><th>title</th><th>fee</th></tr></thead>
+        <tbody>
+          <tr><td class="pk">b1</td><td>Dune</td><td>3</td></tr>
+          <tr><td class="pk">b2</td><td>Emma</td><td>2</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="tbl" style="--tc: var(--t-gold)">
+      <div class="tbl-name">loans <span class="tbl-role">2 FK</span></div>
+      <table>
+        <thead><tr><th>loan_id</th><th class="fk">member_id</th><th class="fk">book_id</th><th>due</th></tr></thead>
+        <tbody>
+          <tr><td class="pk">l1</td><td class="fk">m1</td><td class="fk">b1</td><td>Jan 14</td></tr>
+          <tr><td class="pk">l2</td><td class="fk">m2</td><td class="fk">b2</td><td>Feb 20</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="toc">
+    <strong>The four chapters:</strong>
+    <ol>
+      <li><a href="#ch1">The model that can't leave home</a></li>
+      <li><a href="#ch2">Every cell is a token</a></li>
+      <li><a href="#ch3">Four masks and no positions</a></li>
+      <li><a href="#ch4">The verdict: what actually transfers</a></li>
+    </ol>
+  </div>
+
+  <!-- ============================================================ -->
+  <section class="chapter" id="ch1">
+    <p class="chapter-tag">Chapter one</p>
+    <h2>The model that can't leave home</h2>
+
+    <p>
+      Feed TinyLibrary to a schema-specific model like RelGT. The very first encoder, the one that
+      stamps each token with its table, is a lookup with exactly three entries:
+      <em>customers</em>, <em>transactions</em>, <em>products</em>. The word <em>members</em> isn't
+      in it.
+    </p>
+
+    <figure class="slide">
+      <img src="../assets/rt/01-crash.png" alt="TinyShop's graph beside TinyLibrary's, with an arrow into a RelGT tokenizer box whose type lookup has only three entries; a red X marks lookup failure on 'members'.">
+      <figcaption>
+        Not wrong: <strong>unable to run</strong>. Every model in that family has this property:
+        train it on one database and it can never leave home.
+      </figcaption>
+    </figure>
+
+    <h3>What we're actually asking for</h3>
+
+    <p>
+      In language, one pretrained model does your email, your code, your homework, and nobody
+      retrains it per task; you describe the task in the input and the same frozen weights handle
+      it. Notice what moved: <strong>the task used to live in the weights, and now it lives in the
+      input.</strong> That single sentence is the most important design idea in the paper.
+    </p>
+
+    <p>
+      Databases are the hard case for this. A language model succeeds partly because it has
+      <em>read the internet</em>: ask about Paris and it remembers Paris. Your company's database
+      is proprietary. Alice's purchase history appears in no pretraining corpus. There is no Paris
+      to remember. So if a pretrained model is going to help on your database, whatever it learned
+      must be deeper than facts: some pattern that a shop, a Formula One season and a library all
+      share. Does such a pattern even exist? That's the real scientific question, and chapter four
+      settles it with evidence.
+    </p>
+
+    <p>
+      The goal, stated precisely: <strong>zero-shot relational learning</strong>: predict new
+      targets, on a new database, with a new schema, <em>with no weight updates</em>. Everything
+      the model knows about your database has to fit through one channel: the context window.
+    </p>
+
+    <h3>Three routes that fail</h3>
+
+    <p>
+      <strong>Route one: just retrain per database.</strong> The industry default, and it isn't
+      stupid, just expensive, and it transfers nothing. Your rel-f1 model spent millions of
+      steps learning things like <em>recent behaviour predicts future behaviour</em>, which is
+      obviously not about Formula One. But it lives smeared across weights shaped like the rel-f1
+      schema, so the library relearns it from zero. The requirement this failure hands us is
+      brutal and precise: <strong>no parameter may be tied to any table, column, or task.</strong>
+      The paper's word is <em>schema-agnostic</em>, and the test is: could these exact frozen
+      weights accept a database they've never seen and produce a prediction?
+    </p>
+
+    <p>
+      <strong>Route two: serialise the database to text and ask a language model.</strong> This one
+      genuinely runs on any schema; text is text. So before looking at how well it does, we need a
+      judge. Here is the pettiest baseline imaginable: to predict whether Alice churns, take
+      Alice's own past churn labels and answer their average. It's called <strong>EntityMean</strong>
+      and it has zero parameters.
+    </p>
+
+    <figure class="slide">
+      <img src="../assets/rt/03-entitymean.png" alt="The purple churn task table with Bob's row highlighted, and the computation EntityMean(Bob) = 1/1 = 1.0.">
+      <figcaption>
+        Bob has one past row, a yes, so EntityMean says he churns. A brand-new customer with no
+        history gets the global average. No training, no GPU, no dignity, and any model with
+        billions of parameters had better beat it.
+      </figcaption>
+    </figure>
+
+    <figure class="slide">
+      <img src="../assets/rt/04-llmloses.png" alt="Table 1's mean AUROC row: language models at 63.3, 62.4 and 64.6, EntityMean at 66.7, RT at 69.7.">
+      <figcaption>
+        Across ten classification tasks on six real databases: <strong>Gemma3-27B scores 64.6 mean
+        AUROC; EntityMean scores 66.7.</strong> The 27-billion-parameter model loses to the
+        zero-parameter average-repeater, while burning ~100,000× the compute. On regression it
+        collapses to R² below −9, nine times further from the mean than just answering the mean.
+      </figcaption>
+    </figure>
+
+    <p class="small muted">
+      R² vocabulary, since it recurs: 1 is perfect, 0 means you did no better than always guessing
+      the global average, and negative means worse than that.
+    </p>
+
+    <p>
+      <strong>Route three: flatten the database into one table</strong> and use a tabular foundation
+      model. Those do transfer: they dodge route one's trap by refusing to learn any column's
+      identity, treating a table as anonymous streams of numbers. Hold onto that idea; the paper
+      steals a piece of it. But they read exactly <em>one</em> table.
+    </p>
+
+    <figure class="slide">
+      <img src="../assets/rt/05-flatten.png" alt="TinyShop's three tables joined into one wide flat table, with Alice's repeated fields tinted red and the churn label duplicated with question marks.">
+      <figcaption>
+        Join and glue, and Alice's signup date is copied into every one of her rows, ten thousand
+        times for a real customer. Worse: the question lives at the <em>customer</em> level, so
+        which row is "Alice"? All of them and none. Her three purchases, in an order, with gaps,
+        become disconnected rows that no longer know they're siblings. The relational structure was
+        the signal, and joining destroyed it.
+      </figcaption>
+    </figure>
+
+    <p>Three dead routes, four requirements:</p>
+
+    <ol>
+      <li>No parameter tied to any table, column, or task.</li>
+      <li>The task is specified <strong>in the input</strong>, so one frozen model serves every question.</li>
+      <li>We need the <em>meaning</em> of names, that <em>price of product</em> and <em>fee of book</em> rhyme, without paying 27 billion parameters for it.</li>
+      <li>The pointer structure stays first-class. Never joined away.</li>
+    </ol>
+
+    <p>
+      Which leaves the design question. Every input representation we've used was built from
+      schema-shaped pieces: whole rows, typed nodes. <strong>What is the smallest piece of any
+      database that looks the same in every database?</strong>
+    </p>
+
+    <figure class="slide">
+      <img src="../assets/rt/07-cell.png" alt="Zooming into the products table to a single cell, 999, which becomes the triple 999, price, product.">
+      <figcaption>
+        Not the table; every database has different ones. Not the row; its width and meaning are
+        schema. Go smaller. <strong>A single cell:</strong> a value, plus the two words the schema
+        hands you for free. 999, <em>price</em>, of <em>product</em>. Every cell in every database
+        has exactly this shape.
+      </figcaption>
+    </figure>
+  </section>
+
+  <!-- ============================================================ -->
+  <section class="chapter" id="ch2">
+    <p class="chapter-tag">Chapter two</p>
+    <h2>Every cell is a token</h2>
+
+    <h3>The purple table, and one task to rule them all</h3>
+
+    <p>
+      For some questions the answer is already a cell: a missing age, a missing category. Hide it,
+      guess it; that's <em>autocomplete</em>. But the questions businesses pay for, like will Alice
+      churn next month, have answers in no table at all, because they're about the future. So
+      build them a table. One row per question: which entity, as of which date, and what the answer
+      turned out to be.
+    </p>
+
+    <p>
+      Yes, the label is computed from the future. That's legal: it's the answer sheet, not the
+      input. The law we keep is that the model's <em>input</em> never crosses the question's date.
+    </p>
+
+    <figure class="slide">
+      <img src="../assets/rt/08-mtp.png" alt="Two masked cells, a customer's signup date and a task row's churn cell, collapsing into one card reading masked token prediction: hide a cell, predict it.">
+      <figcaption>
+        Hide Alice's signup date: autocomplete. Hide the churn cell in her February task row:
+        forecasting. <strong>Same operation.</strong> Every task (pretraining, zero-shot,
+        autocomplete, churn, sales) becomes the single move: fill in the masked cell.
+      </figcaption>
+    </figure>
+
+    <p>
+      And the quiet consequence, which becomes chapter four's loaded gun: because the task table is
+      just another table wired in by a foreign key, the model's input for Alice's February question
+      <strong>naturally includes her older task rows</strong>. Her past answers ride along in the
+      context.
+    </p>
+
+    <h3>The atom becomes a vector</h3>
+
+    <p>
+      A cell is a value and two names. To feed a transformer, that triple has to become one vector,
+      and the paper builds it in two halves.
+    </p>
+
+    <p>
+      <strong>The value half.</strong> Cells come in four flavours (numbers, booleans, dates, text)
+      and get four encoders, <em>per datatype, not per column</em>. That distinction is
+      everything: a per-column encoder is welded to one schema; a per-datatype encoder works on any
+      database that ever contained a number.
+    </p>
+
+    <figure class="slide">
+      <img src="../assets/rt/09-normalize.png" alt="The normalisation r = (v − mu) / sigma computed on TinyShop's price column: (999 − 599)/400 = +1.0 and (199 − 599)/400 = −1.0.">
+      <figcaption>
+        Is 999 big? Depends entirely on the column: huge for a coffee, small for a house. So
+        measure it on the column's own ruler. Every number in every database now speaks the same
+        dimensionless language: <em>how unusual am I, for my column?</em> Dates get one twist:
+        they're normalised on a single <strong>global</strong> ruler so times can be compared
+        across columns and tables.
+      </figcaption>
+    </figure>
+
+    <figure class="slide">
+      <img src="../assets/rt/10-frozenlm.png" alt="The phrase 'price of product' passing through a frozen MiniLM box into a 384-dimensional vector, with 'fee of book' and 'cost of item' as near neighbours on a 2-D map.">
+      <figcaption>
+        <strong>The name half</strong>, and the fix for the crash that opened this piece. Glue the
+        two words into a phrase and push it through a small <em>frozen</em> language model. Frozen
+        meaning pretrained by someone else and never updated here. It's a dictionary, not a student.
+        <em>price of product</em>, <em>fee of book</em>, <em>cost of item</em>: neighbours, in every
+        database, forever. And it costs 22M parameters, not 27B.
+      </figcaption>
+    </figure>
+
+    <p class="mathblock">x  =  W_d · r  +  W · E_schema(c, t)
+
+   W_d          one small matrix per DATATYPE      (4 of them)
+   r            the normalised value
+   E_schema     the frozen phrase embedding        (384-dim)
+   W            ONE shared matrix
+
+masked cell:   x  =  m_d  +  W · E_schema(c, t)    (value half swapped for a learned mask vector)</p>
+
+    <figure class="slide">
+      <img src="../assets/rt/11-token.png" alt="The token equation x = W_d r + W E_schema(c,t) annotated on the 999 cell, beside a parameter audit card reading schema-tied parameters: 0.">
+      <figcaption>
+        Four tiny translators, one shared matrix, one frozen dictionary. Count the parameters that
+        care which schema you're on: <strong>zero</strong>. And the masked token says exactly two
+        things: <em>I am a churn cell of the task table, and I am missing.</em> That token is the
+        question mark the whole context exists to answer.
+      </figcaption>
+    </figure>
+
+    <h3>The dog that didn't bark</h3>
+
+    <p>
+      A language model stamps each token with its position, because sentences have an order. The
+      RelGT glued <em>five</em> stamps onto every token. This paper adds none.
+    </p>
+
+    <figure class="slide">
+      <img src="../assets/rt/12-perminv.png" alt="Shuffling TinyShop's rows, swapping its columns and reordering its tables, each marked 'same database'.">
+      <figcaption>
+        Shuffle the rows. Is it a different shop? Swap two columns? Reorder the tables? The data is
+        identical. <strong>A database is a set of facts, not a sequence.</strong> Any position stamp
+        would invent an ordering the data never had, and the model would learn superstitions about
+        it, then drag them to the next database.
+      </figcaption>
+    </figure>
+
+    <figure class="slide">
+      <img src="../assets/rt/13-bag.png" alt="Context cells scattered loosely, with 999 and iPhone drifting apart under a red question 'same row??'.">
+      <figcaption>
+        But strip positions and attention sees a <em>bag</em> of vectors: nothing says 999 and
+        iPhone come from the same row. RelGT solved this by stuffing structure into each token. This
+        paper does something sneakier: the structure moves <strong>out</strong> of the tokens
+        entirely, into the wiring of attention: who may look at whom.
+      </figcaption>
+    </figure>
+
+    <div class="exercise">
+      <h4>A supplement, if the sampler went past too fast</h4>
+      <p>
+        The model never sees the whole database; rel-amazon has 41 million rows. It sees a
+        <strong>context window</strong>: a budget of cells (1,024 in the paper) crawled outward
+        from the masked task row, with two deliberate asymmetries. <em>Parents</em>, the rows your
+        foreign keys point at, are followed always, because a transaction row is almost nothing
+        without its customer and its product. <em>Children</em> are subsampled to a width, because
+        a customer may have ten thousand transactions and the returns diminish. A temporal filter
+        drops anything after the question's date.
+      </p>
+      <p>
+        There is more in Algorithm 1 than this box holds: the dedup rules, why parents need no
+        time filter, what the width knob actually buys. If you want it walked line by line, ask and
+        I'll write it up.
+      </p>
+    </div>
+  </section>
+
+  <!-- ============================================================ -->
+  <section class="chapter" id="ch3">
+    <p class="chapter-tag">Chapter three</p>
+    <h2>Four masks and no positions</h2>
+
+    <p>
+      Attention, in one breath: every token asks a question with its query, offers an answer with
+      its key, the match becomes a score, scores go through a softmax, and each token walks away
+      with a weighted blend of everyone's values. The only new word is <strong>mask</strong>. Take
+      the score table and, <em>before</em> the softmax, overwrite the forbidden pairs with −∞.
+    </p>
+
+    <figure class="slide">
+      <img src="../assets/rt/14-minusinf.png" alt="Scores [2,1,0,−1] softmaxing to [0.64, 0.24, 0.09, 0.03], then with two entries set to minus infinity giving [0.88, 0, 0.12, 0].">
+      <figcaption>
+        Why −∞? Because the softmax exponentiates, and e<sup>−∞</sup> is exactly zero. Not small:
+        <strong>zero</strong>. The forbidden tokens get none, and the survivors re-balance to sum to
+        one. Attention now has an off switch, wired per pair of tokens.
+      </figcaption>
+    </figure>
+
+    <p>
+      Language models use one famous mask: each word sees only the past. This paper's entire trick
+      is to use <strong>four masks, and let the database schema write them</strong>. Every token
+      already knows three things for free (its column, its table, its row) and those three facts
+      do all the work positions ever did.
+    </p>
+
+    <figure class="slide">
+      <img src="../assets/rt/15-colmask.png" alt="An 8×8 attention grid with yellow cells marking column attention, and the masked churn cell's link to a past churn answer circled.">
+      <figcaption>
+        <strong>Mask 1: column attention.</strong> You may look at tokens from your own column. What
+        does a column-restricted layer learn? What values in this column <em>look</em> like: their
+        range, their rhythm. And notice what the schema just did: the question mark is wired
+        directly to Alice's past answers. Keep your hand on that wire.
+      </figcaption>
+    </figure>
+
+    <figure class="slide">
+      <img src="../assets/rt/16-featmask.png" alt="The same 8×8 grid with green cells marking feature attention, own row plus parent rows, beside a sketch of a task row gluing to a customer row.">
+      <figcaption>
+        <strong>Mask 2: feature attention.</strong> Your own row, plus the rows your row points at.
+        Recognise it? It's a <em>join</em>, except nobody materialised a joined table; the mask
+        performs it inside attention, fresh, every layer. This is also the answer to the bag
+        problem: 999 and iPhone share a row, so they see each other.
+      </figcaption>
+    </figure>
+
+    <figure class="slide">
+      <img src="../assets/rt/17-nbrmask.png" alt="The grid with blue cells marking neighbour attention, Alice's row glowing with arrows from her children, and a card reading 'this IS message passing, the GNN reborn as a mask'.">
+      <figcaption>
+        <strong>Mask 3: neighbour attention.</strong> The reverse direction: the rows that point at
+        <em>you</em>. An entity updating itself by aggregating over its children. You've met this.
+        It's message passing. The GraphSAGE step, reborn as one mask among four.
+      </figcaption>
+    </figure>
+
+    <figure class="slide">
+      <img src="../assets/rt/18-fourmasks.png" alt="The four mask grids as a souvenir strip: column in yellow, feature in green, neighbour in blue, full attention in red.">
+      <figcaption>
+        <strong>Mask 4: full attention</strong>, i.e. no mask at all. Why keep it? Reach. The three
+        local masks move information one relationship at a time, exactly like a GNN moves one edge
+        per layer. Full attention goes anywhere in one step.
+      </figcaption>
+    </figure>
+
+    <p>
+      One block is: column attention, add and normalise; feature, add and normalise; neighbour, add
+      and normalise; full, add and normalise; then a feed-forward network. Stack twelve. The authors
+      tried all six orderings of the three relational masks, and running them in parallel:
+      differences within noise. <strong>What matters is that each constraint exists, not when it
+      runs.</strong>
+    </p>
+
+    <p class="mathblock">12 blocks · d = 256 · 22M parameters · 1,024-cell context
+50k steps · ~2 hours on 8 A100s
+one objective (fill the masked cell) for pretraining, fine-tuning AND inference</p>
+
+    <figure class="slide">
+      <img src="../assets/rt/19-theory.png" alt="The four mask grids stamped with theory's verdicts: column redundant, neighbour simulable, feature special, full essential.">
+      <figcaption>
+        Now ask a theorist which masks are <em>logically</em> necessary. Column attention? Redundant:
+        a full head can learn to imitate it. Neighbour? Also simulable. Feature is genuinely
+        special, and full is what gives the architecture its reach. So theory's ranking:
+        <strong>full essential, column dead weight.</strong> Lock in whether you believe it.
+      </figcaption>
+    </figure>
+  </section>
+
+  <!-- ============================================================ -->
+  <section class="chapter" id="ch4">
+    <p class="chapter-tag">Chapter four</p>
+    <h2>The verdict: what actually transfers</h2>
+
+    <p>
+      Read the setup before trusting any number. Pretraining is <strong>leave-one-database-out</strong>:
+      six databases, pretrain on five, target unseen. And a control in the appendix kills the
+      obvious objection: the column-name overlap between pretraining and target schemas is
+      essentially zero, at most 4.3%. Whatever transfers, it isn't lexical memorisation.
+    </p>
+
+    <figure class="slide">
+      <img src="../assets/rt/20-table1.png" alt="Table 1's mean row with RT at 69.7 in the unseen-database column and 71.9 with continued pretraining, plus the rel-avito row where EntityMean scores 44.7 and RT 59.5.">
+      <figcaption>
+        RT is <strong>69.7</strong>, in the strict unseen-database column, the only method above
+        the repeater's 66.7 (71.9 with continued pretraining on the target database, never the
+        task). But one cell matters more than the mean: on rel-avito ad clicks EntityMean scores
+        <strong>44.7, below a coin flip</strong>, because past clicking actively misleads about
+        future clicking. RT gets 59.5. Where averaging works, RT rides it; where averaging
+        <em>fails</em>, RT survives it.
+      </figcaption>
+    </figure>
+
+    <p>
+      On the Formula One podium task, on a database RT met at inference time, EntityMean gets 85.0
+      and RT gets <strong>89.3</strong>. Gemma-27B actually beats both at 91.4, and it's worth
+      noting why: Formula One is famous, and its data is plausibly in the giant's training corpus.
+      Watch what happens to that advantage when the data isn't famous.
+    </p>
+
+    <figure class="slide">
+      <img src="../assets/rt/21-relgt.png" alt="Table 10's mean strips with RelGT and RT columns circled: 76.2 vs 77.2 on classification, 9.4 vs 33.2 on regression, and driver-top3 83.5 vs 91.9.">
+      <figcaption>
+        The moment this post owes the previous one: <strong>fully supervised</strong> fine-tuning,
+        where schema-specific models were supposed to be untouchable. RelGT 76.2 classification, RT
+        77.2, close, and RelGT still wins several tasks. But regression: RelGT 9.4, RT 33.2. And on
+        the podium task (1,400 training examples, the smallest in the benchmark) 83.5 vs
+        <strong>91.9</strong>. Where data is scarce, the pretraining head start is worth eight
+        points. (Caveat the authors flag: baselines ran per-task tuned setups; RT ran one config for
+        everything.)
+      </figcaption>
+    </figure>
+
+    <h3>The detective story</h3>
+
+    <p>
+      So it works. Now the question loaded since chapter one: <em>why</em> does a model pretrained
+      on shops and forums predict Formula One? Four suspects: schema semantics, in-context learning
+      from other entities' labels, the entity's own past labels, and the architecture itself. The
+      authors interrogate each by deleting it and measuring the damage.
+    </p>
+
+    <figure class="slide">
+      <img src="../assets/rt/22-table4.png" alt="Table 4's context ablations: full context 70.1/22.8, minus other labels 70.6, minus column names 69.5/20.5, minus self labels 53.8 and −5.5 flashed red.">
+      <figcaption>
+        Remove other entities' labels: <strong>70.6</strong>, nothing, better if anything. In-context
+        learning acquitted. Shuffle the column and table names: 69.5, a real but mild bruise;
+        semantics matter but aren't the engine. Remove the entity's <em>own</em> past labels:
+        <strong>53.8</strong>, and regression falls to <strong>−5.5</strong>. The full model's edge
+        over a coin flip was 20 points; this keeps under 4 of them.
+      </figcaption>
+    </figure>
+
+    <p>
+      There's the confession. <strong>What transfers, above all, is the ability to read an entity's
+      past answers and forecast the next one</strong>: time-series forecasting, learned once,
+      applied to any schema. The label counts cross-examine cleanly: Formula One driver reliability
+      averages 19 self labels per window and scores 82.0; the podium task 17 labels, 89.1; clinical
+      trial study-outcome has <em>zero</em> self labels (a study's outcome is asked once) and
+      scores 54.5.
+    </p>
+
+    <p>
+      Two rebuttals before writing it off as a dressed-up average. The rel-avito cell above, where
+      averaging is worse than chance and RT still gets 59.5. And the cleanest version of the
+      question: delete self labels and fine-tune anyway: transfer from pretraining survives,
+      positive but modest, 26.7 against 33. The magic is mostly the labels; not only the labels.
+    </p>
+
+    <figure class="slide">
+      <img src="../assets/rt/23-table5.png" alt="Table 5's mean R² row: all four masks 22.8, minus column 11.9 in red, minus feature 18.8, minus neighbour 22.0, minus full 23.7 in green marked UP.">
+      <figcaption>
+        And theory's bet, graded. All four masks: 22.8. Remove <strong>column</strong> attention,
+        the theoretically redundant one, and the mean <strong>halves to 11.9</strong>. Remove
+        <strong>full</strong> attention, theory's king: 23.7. It goes <em>up</em>.
+      </figcaption>
+    </figure>
+
+    <p>
+      The honest reading, flagged as speculation: what generalises to an unseen schema is the
+      <strong>disciplined</strong> operations: compare within a column, join a row to its parents.
+      Unrestricted attention learns pretraining-specific shortcuts that mean nothing on a new
+      database. <em>The constraints are the transfer.</em> Scope it carefully though: after
+      fine-tuning all four columns blur back together, and on classification the differences were
+      minor all along. The upset is a zero-shot regression story.
+    </p>
+
+    <p>The paper's own final ranking of what drives zero-shot transfer:</p>
+
+    <ol>
+      <li>Time-series forecasting from the entity's own past labels</li>
+      <li>Column attention, generalising to new value distributions</li>
+      <li>Feature attention, generalising to new entity types</li>
+      <li>Schema semantics from table and column names</li>
+      <li>In-context learning from other entities' task rows</li>
+    </ol>
+
+    <h3>Honest limits</h3>
+
+    <ul>
+      <li>No link prediction or recommendation: the whole framing is "fill a cell", and a recommendation isn't one.</li>
+      <li>Foreign-key <em>column names</em> go unread, so a <span class="math">buyer_id</span> and a <span class="math">seller_id</span> pointing at the same table are indistinguishable to the model.</li>
+      <li>Six pretraining databases, per-task checkpoint selection, and pretraining that overfits.</li>
+      <li>Zero-shot regression at R² ≈ 23% is useful, not magic.</li>
+    </ul>
+
+    <h3>Could you have invented it?</h3>
+
+    <p>
+      A cell is the only schema-proof atom: a value and two names, the names read by a frozen
+      language model so unseen columns still mean something. Staple the task on as another table
+      and every question becomes <em>fill in the masked cell</em>. Drop positions, because a
+      database has no order. Then put the structure back as constraints on <em>who may look at
+      whom</em>: same column, same row and parents, children, everyone. Five moves, each forced by
+      the last.
+    </p>
+
+    <p>
+      And the finding I keep turning over: the theoretically indispensable component was dead
+      weight, and the theoretically redundant one was load-bearing. Restricting what a model is
+      allowed to look at turned out to be the thing that travels.
+    </p>
+  </section>
+
+  <hr>
+
+  <p class="small muted">
+    Paper: <a href="https://arxiv.org/abs/2510.06377">Relational Transformer: Toward Zero-Shot
+    Foundation Models for Relational Data</a>, Ranjan et al., ICLR 2026. Figures are stills I built while working
+    through it; the prequel notes are
+    <a href="relgnn.html">here</a>. Corrections very welcome:
+    <a href="mailto:surajprasad8977@gmail.com">surajprasad8977@gmail.com</a>.
+  </p>
+
+</article>
+</body>
+</html>

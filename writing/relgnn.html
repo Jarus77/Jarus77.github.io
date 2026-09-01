@@ -1,0 +1,693 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RelGNN: reading a database as a set of atomic routes &middot; Suraj Prasad</title>
+<meta name="description" content="A from-scratch walkthrough of RelGNN (Chen et al., ICML 2025): why message passing goes blind on relational data, what an atomic route is, and one composite layer computed by hand.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../style.css">
+<link rel="icon" href="../assets/profile.jpg">
+</head>
+
+<body>
+<article class="essay">
+
+  <p class="subnav">
+    <a href="../">Home</a><span class="sep">/</span>
+    <a href="./">Writing</a><span class="sep">/</span>
+    <a href="../book.html">Book</a><span class="sep">/</span>
+    <a href="../poetry.html">Poetry</a><span class="sep">/</span>
+    <a href="../building.html">Building</a><span class="sep">/</span>
+    <a href="../music.html">Music</a><span class="sep">/</span>
+    <a href="../reading.html">Reading</a>
+  </p>
+
+  <h1>RelGNN: reading a database as a set of atomic routes</h1>
+  <p class="meta">
+    2026 &middot; notes from working through the paper &middot;
+    paper: <a href="https://arxiv.org/abs/2502.06784">Chen et al., ICML 2025</a>
+  </p>
+
+  <p class="lede">
+    Your company's database is secretly a graph. A graph neural network can walk it, but the
+    edges are only foreign-key plumbing, and walking them naively makes the network hear the
+    plumbing louder than the signal. RelGNN's fix is a structure so small the authors call it
+    <em>atomic</em>. This is the whole argument, built from scratch.
+  </p>
+
+  <p>
+    I worked through this by rebuilding every idea in it from scratch. That's my test for
+    whether I actually understood something. Everything runs on one toy I'll call
+    <strong>TinyGrid</strong>: a miniature Formula One database. Here it is in full: five tables,
+    two rows each. Keep this picture; every idea in the paper lands somewhere on it.
+  </p>
+
+  <div class="schema">
+
+    <div class="tbl" style="--tc: var(--t-driver)">
+      <div class="tbl-name">drivers <span class="tbl-role">0 FK · plain</span></div>
+      <table>
+        <thead><tr><th>driver_id</th><th>name</th></tr></thead>
+        <tbody>
+          <tr><td class="pk">hamilton</td><td>Lewis Hamilton</td></tr>
+          <tr><td class="pk">verstappen</td><td>Max Verstappen</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="tbl" style="--tc: var(--t-race)">
+      <div class="tbl-name">races <span class="tbl-role">0 FK · plain</span></div>
+      <table>
+        <thead><tr><th>race_id</th><th>name</th></tr></thead>
+        <tbody>
+          <tr><td class="pk">monaco</td><td>Monaco GP</td></tr>
+          <tr><td class="pk">silverstone</td><td>British GP</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="tbl" style="--tc: var(--t-constructor)">
+      <div class="tbl-name">constructors <span class="tbl-role">0 FK · plain</span></div>
+      <table>
+        <thead><tr><th>constructor_id</th><th>name</th></tr></thead>
+        <tbody>
+          <tr><td class="pk">mercedes</td><td>Mercedes</td></tr>
+          <tr><td class="pk">redbull</td><td>Red Bull</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="tbl wide" style="--tc: var(--t-bridge)">
+      <div class="tbl-name">standings <span class="tbl-role">2 FK · bridge</span></div>
+      <table>
+        <thead><tr><th>standing_id</th><th class="fk">race_id</th><th class="fk">driver_id</th><th>points</th></tr></thead>
+        <tbody>
+          <tr><td class="pk">s1</td><td class="fk">monaco</td><td class="fk">hamilton</td><td>18</td></tr>
+          <tr><td class="pk">s2</td><td class="fk">silverstone</td><td class="fk">hamilton</td><td>25</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="tbl wide" style="--tc: var(--t-hub)">
+      <div class="tbl-name">results <span class="tbl-role">3 FK · hub</span></div>
+      <table>
+        <thead><tr><th>result_id</th><th class="fk">race_id</th><th class="fk">driver_id</th><th class="fk">constructor_id</th><th>position</th></tr></thead>
+        <tbody>
+          <tr><td class="pk">r1</td><td class="fk">monaco</td><td class="fk">hamilton</td><td class="fk">mercedes</td><td>2</td></tr>
+          <tr><td class="pk">r2</td><td class="fk">silverstone</td><td class="fk">verstappen</td><td class="fk">redbull</td><td>1</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+  </div>
+
+  <p class="schema-key">
+    <span><strong>bold</strong> = primary key (the row's unique name-tag)</span>
+    <span>shaded ↗ = foreign key (a pointer at another table's name-tag)</span>
+  </p>
+
+  <p>
+    Look at the last two tables and you can already see the shape of the whole problem.
+    <em>drivers</em>, <em>races</em> and <em>constructors</em> are the things you actually care
+    about, and they hold no pointers at all. Every connection between them has to run through
+    <em>standings</em> or <em>results</em>, tables that exist mostly to hold pointers. Count those
+    pointers and you've classified the table: two makes a <strong>bridge</strong>, three or more
+    makes a <strong>hub</strong>. That count is the entire taxonomy, and chapter one is about what
+    it does to a neural network.
+  </p>
+
+  <p>
+    The question we keep asking throughout: <em>will Hamilton finish in the top three of his next
+    race?</em> The only things you need to bring: you know what a vector is, and you believe a
+    neural network is a trainable function, a box with knobs. No graph theory, no databases, no
+    attention. We build all of it here.
+  </p>
+
+  <div class="toc">
+    <strong>The three chapters:</strong>
+    <ol>
+      <li><a href="#ch1">Your database is a graph, and message passing is going blind</a></li>
+      <li><a href="#ch2">Atomic routes and composite message passing</a></li>
+      <li><a href="#ch3">One layer by hand, and does it hold up?</a></li>
+    </ol>
+  </div>
+
+  <!-- ============================================================ -->
+  <section class="chapter" id="ch1">
+    <p class="chapter-tag">Chapter one</p>
+    <h2>Your database is a graph, and message passing is going blind</h2>
+
+    <h3>Tables are already a graph</h3>
+
+    <p>
+      Every row in a table has one column that is its unique name-tag, its <strong>primary
+      key</strong>. Hamilton's driver-id, Monaco's race-id. A row can also store a pointer to
+      another table's name-tag, and that pointer is a <strong>foreign key</strong>. Look back at
+      the <em>results</em> table: its <span class="math">race_id</span> column holds the value
+      <span class="math">monaco</span>, which is a race's primary key. That's all a foreign key
+      is: <em>this row relates to that row</em>.
+    </p>
+
+    <figure class="slide">
+      <img src="../assets/relgnn/00-keys.png" alt="Hamilton's row boxed as a primary key in the drivers table, and a results row pointing with an arrow at Silverstone's race_id in the races table, labelled foreign key.">
+      <figcaption>
+        A primary key is a row's own name-tag; a foreign key is a row <em>pointing</em> at someone
+        else's. That arrow is the thing we're about to turn into an edge.
+      </figcaption>
+    </figure>
+
+    <p>
+      And there's the secret. A foreign key is an edge. Make every row a dot, draw a line for
+      every foreign-key pointer, and the whole database becomes one graph. Rows are nodes; each
+      table becomes a <strong>node-type</strong>. The field calls the result a
+      <strong>relational entity graph</strong>, and running neural nets on it
+      <strong>relational deep learning</strong>.
+    </p>
+
+    <figure class="slide">
+      <img src="../assets/relgnn/01-reg.png" alt="TinyGrid tables redrawn as a graph: driver nodes, race nodes, and junction nodes connected by foreign-key edges.">
+      <figcaption>
+        table → node-type, row → node, foreign key → edge. Nothing is added and nothing is thrown
+        away; it's the same data, redrawn as something a network can walk.
+      </figcaption>
+    </figure>
+
+    <p>
+      One thing this picture insists on: <strong>time</strong>. Every event carries a timestamp,
+      and when we predict Hamilton's next race we may only use rows from before that race. Peeking
+      at the future is cheating (the field calls it <em>leakage</em>) and it shapes how the
+      benchmark in chapter three is split.
+    </p>
+
+    <h3>The catch: these edges carry no verb</h3>
+
+    <p>
+      So hand the graph to a GNN and go home? Not quite, and the subtlety here is what the whole
+      paper hangs on.
+    </p>
+
+    <p>
+      In most graphs an edge carries a meaning. In a social graph an edge says <em>follows</em>,
+      or <em>is friends with</em>. The edge is a relationship, a little verb. Graph networks were
+      designed assuming every edge is a fact like that. Now look at ours. Take the line joining
+      Hamilton to one of his results rows. What verb is on that edge? There isn't one. It only
+      says "this foreign key points here."
+    </p>
+
+    <p>
+      That flips the smallest unit of the graph. In a verb-graph the atom is a
+      <strong>triple</strong>: subject, verb, object; customer <em>buys</em> item. With no verb in
+      the middle, the atom collapses to a <strong>pair</strong>: this type of thing, linked to that
+      type of thing. Hold onto that word. The entire method is built to respect it.
+    </p>
+
+    <figure class="slide">
+      <img src="../assets/relgnn/02-pair.png" alt="A triple, customer buys item, with the verb struck out, collapsing to a pair: type A linked to type B.">
+      <figcaption>Strike the verb and the triple collapses to a pair. That is the paper's central observation.</figcaption>
+    </figure>
+
+    <h3>Bridges and hubs: just count the foreign keys</h3>
+
+    <p>
+      Here's the squeeze. A foreign key points at exactly one row. So how do you say "one driver
+      runs in many races, and one race holds many drivers"? You might think: give the driver row a
+      column for each race. But a column holds one value per row, and a driver enters dozens of
+      races, and you can't keep bolting on columns. <strong>A single pointer cannot express
+      many-to-many.</strong>
+    </p>
+
+    <p>
+      The database's move is to insert a middle table. To connect drivers and races it builds a
+      <em>standings</em> table, where each row points to exactly one driver and one race. These
+      middle tables are called <strong>junction tables</strong>, and they are where everything
+      downstream gets tricky.
+    </p>
+
+    <p>
+      So sort every table by one number: how many foreign keys it carries. Count the shaded
+      columns in TinyGrid above and you get the whole taxonomy:
+    </p>
+
+    <ul>
+      <li><strong>0 or 1</strong>: an ordinary table. <em>drivers</em>, <em>races</em>, <em>constructors</em>: no pointers at all.</li>
+      <li><strong>exactly 2</strong>: a <strong>bridge</strong>. It bridges two other types. <em>standings</em>: race_id and driver_id.</li>
+      <li><strong>3 or more</strong>: a <strong>hub</strong>. It sits at the centre of a star. <em>results</em>: race_id, driver_id <em>and</em> constructor_id.</li>
+    </ul>
+
+    <figure class="slide">
+      <img src="../assets/relgnn/03-bins.png" alt="The results node in magenta at the centre of a star, with three arrows out to Monaco, Hamilton and Mercedes.">
+      <figcaption>
+        results carries three foreign keys, so its node is a hub. Bridges and hubs are
+        <em>intermediaries</em>: every connection between real entities (driver to race, driver to
+        team) is forced to pass through one. They're routers, and real schemas are stuffed with
+        them.
+      </figcaption>
+    </figure>
+
+    <h3>Message passing, and exactly where it breaks</h3>
+
+    <p>
+      How does a graph network use a graph? One rule, repeated: each round, every node looks at its
+      neighbours, averages what they hold, and mixes that into itself.
+    </p>
+
+    <p class="mathblock">h_v  ←  avg( h_v , { h_u : u ∈ N(v) } )
+
+real GNN:  h_v  ←  ReLU( W · [ h_v ‖ mean_u h_u ] )     (same wiring, different numbers)</p>
+
+    <p>
+      I'll use plain averages so the arithmetic is naked. A real network multiplies by a weight
+      matrix and squashes with a nonlinearity, but that changes only the numbers, not
+      <em>who hears whom</em>. And the wiring is where the whole story lives. One round is one
+      hop: after two rounds a node has heard its neighbours' neighbours.
+    </p>
+
+    <p>
+      Now watch it fail on the bridge. We want race information to reach the driver: Monaco
+      should inform Hamilton. But they aren't neighbours; the standings router sits between them.
+      Put naked numbers on the three nodes: <strong>Monaco 12</strong> (how demanding the track is),
+      <strong>Hamilton 9</strong>, and the router <strong>standings 3</strong>. Not empty. Just small.
+    </p>
+
+    <p class="mathblock">round 1:   standings = avg(3, 12, 9) = 8
+           Hamilton  = avg(9, 3)     = 6
+           Monaco    = avg(12, 3)    = 7.5
+
+round 2:   Hamilton  = avg(6, 8)     = 7</p>
+
+    <p>
+      <strong>Failure one: redundancy.</strong> A third of that 8 is Hamilton's own 9. Hamilton's
+      information walked into the router in round one, and in round two Hamilton reads the router
+      back. Part of what Hamilton "learns" is its own echo, dressed up as news.
+    </p>
+
+    <p>
+      <strong>Failure two: imbalance.</strong> Of Hamilton's final 7, how much is really Monaco,
+      the node we actually cared about? Monaco's 12 had to survive two averagings: one third when
+      it entered the router, then one half when Hamilton read the router.
+    </p>
+
+    <figure class="slide">
+      <img src="../assets/relgnn/04-dilution.png" alt="The dilution chain: 12 times one third times one half equals 2.">
+      <figcaption>12 × ⅓ × ½ = 2. Monaco's real signal reaches Hamilton as a 2.</figcaption>
+    </figure>
+
+    <p>
+      You might object that standings had some content too, so maybe that's fine. So stop trusting
+      the specific numbers and ask what the <em>wiring</em> does no matter what you plug in. Break
+      Hamilton's final value into where it came from:
+    </p>
+
+    <figure class="slide">
+      <img src="../assets/relgnn/05-villain.png" alt="A stacked bar: Hamilton's own echo five twelfths, standings five twelfths, Monaco two twelfths.">
+      <figcaption>
+        Hamilton's own echo 5/12, the router 5/12, and Monaco, the source we actually wanted,
+        2/12. The near router is weighted <strong>2.5×</strong> as heavily as the far race, purely
+        because of distance in the graph, for <em>any</em> numbers at all.
+      </figcaption>
+    </figure>
+
+    <p>
+      Which should the driver weight more: the router that's mostly a connector, or the race that
+      holds the real signal? The race. Which does the wiring weight more? The router. It has the
+      priorities backwards, and this isn't one network misbehaving: it's what two-hop message
+      passing does to every bridge and every hub in the database. <strong>Redundant and
+      imbalanced.</strong> That's the villain.
+    </p>
+
+    <div class="exercise">
+      <h4>Try these before chapter two</h4>
+      <ol>
+        <li>A tiny school database: students, courses, and an enrolments table where each row links one student to one course. Draw it as a graph. Which table is the bridge?</li>
+        <li>Some table carries four foreign keys. Bridge or hub, and what shape does its node make?</li>
+        <li><strong>Design question.</strong> If you could send Monaco's information straight to Hamilton in a single hop, skipping the router detour, what would you fold in along the way, so you don't throw away what the standings row legitimately knows?</li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- ============================================================ -->
+  <section class="chapter" id="ch2">
+    <p class="chapter-tag">Chapter two</p>
+    <h2>Atomic routes and composite message passing</h2>
+
+    <p>
+      Answers first. Enrolments has two foreign keys, so it's the bridge. Four foreign keys sits at
+      the centre of a four-armed star: a hub. And question three is the whole chapter: the honest
+      answer is <em>fold the router into the message</em>. Carry the race and the standings row
+      together, in one step, straight to the driver.
+    </p>
+
+    <h3>The definition</h3>
+
+    <p>
+      An <strong>atomic route</strong> is the shortest honest path that lets a source talk to a
+      destination in a single hop. Two cases, and they're just the bridge and hub we already met:
+    </p>
+
+    <ul>
+      <li><strong>Single foreign key.</strong> The table points at exactly one other table, so the route is that edge, taken both ways.</li>
+      <li><strong>Several foreign keys</strong> (a bridge or hub). The route threads through it: <span class="math">source → middle → destination</span>.</li>
+    </ul>
+
+    <figure class="slide">
+      <img src="../assets/relgnn/06-routes.png" alt="races through standings to drivers, and drivers through standings to races: two atomic routes.">
+      <figcaption>
+        standings has two foreign keys. Pick one as source and the other as destination, threaded
+        through the middle: two ordered choices, two routes.
+      </figcaption>
+    </figure>
+
+    <p>
+      The hub <em>results</em> has three foreign keys: races, drivers, constructors. Same rule:
+      pick a source, pick a different destination, thread through the middle. Three things taken two
+      at a time, in order: <strong>six routes</strong>. Which gives the rule worth bottling:
+    </p>
+
+    <figure class="slide">
+      <img src="../assets/relgnn/07-count.png" alt="The counting rule: 1 FK gives 2 routes; k FK gives k times k minus one; 2 to 2, 3 to 6, 4 to 12.">
+      <figcaption>1 FK → 2 (both directions). k FK → k(k−1) ordered pairs. So 2 → 2, 3 → 6, 4 → 12.</figcaption>
+    </figure>
+
+    <p>
+      Two things make this quietly powerful. First, the routes are <strong>derived, not
+      designed</strong>. People have hand-built paths through graphs for years; they're called
+      meta-paths. But that needs a domain expert, the paths differ for every database, and whatever
+      the expert forgets, the model never sees. Atomic routes fall out of the foreign keys for free,
+      on any schema, including one nobody has seen.
+    </p>
+
+    <p>
+      Second, they're computed on the <strong>schema</strong> (the handful of table types) not on
+      the rows. A database can have a hundred million drivers and still have a few tables. The route
+      list stays tiny no matter how big the data grows.
+    </p>
+
+    <h3>Composite message passing</h3>
+
+    <p>
+      We have the routes. What do we send along them? Don't crawl. For the driver, look along each
+      atomic route at once, and in a single step combine the middle and the source into one message,
+      then let the driver take it in.
+    </p>
+
+    <p class="mathblock">eq 3:   h_dst  ←  AGGR(  h_dst ,  { FUSE( h_mid , h_src )  :  each route }  )</p>
+
+    <p>
+      Note carefully what's inside the fused message: the middle and the source. <strong>Not the
+      destination.</strong>
+    </p>
+
+    <figure class="slide">
+      <img src="../assets/relgnn/08-fuse.png" alt="FUSE equals 3 plus 12 equals 15, and a chip flipping from Monaco's reach was one sixth to now full, one hop.">
+      <figcaption>
+        With the simplest possible weights the fused message is just middle + source = 15, and
+        Monaco's 12 is in there at <em>full strength</em>. The imbalance is cured not by tuning, but
+        by removing a hop.
+      </figcaption>
+    </figure>
+
+    <p>
+      Two objections are worth voicing, because they're the ones I had.
+    </p>
+
+    <p>
+      <em>Doesn't the driver still use its own value?</em> Yes, and it should. A node keeping its
+      own information is healthy, and you'll see it kept as a clean, direct self-term in a moment.
+      What we killed is different: the driver's value being laundered <em>through the router</em>
+      and handed back as if it were outside news. Keeping your own value is fine. Hearing it echoed
+      back disguised as news is the redundancy, and it's gone.
+    </p>
+
+    <p>
+      <em>The router's 3 is still in the message, isn't it still over-weighted?</em> The disease
+      was never that the router was present; it was that the source was <strong>starved</strong>,
+      choked down to a sixth. Give the source its full one-hop weight and the imbalance is cured
+      directly. And if the router's content turns out to be useless, the next ingredient can simply
+      turn its weight down.
+    </p>
+
+    <h3>Filling in the two blanks</h3>
+
+    <p>Equation 3 is a template: it says fuse, then aggregate, but not how. RelGNN fills both.</p>
+
+    <p class="mathblock">eq 4   FUSE  =  W1 · h_mid  +  W2 · h_src          (a learnable weighted sum)
+
+eq 6   single-FK route: no middle, so the message is just h_src
+
+eq 7   h_dst  =  W_proj · h_dst  +  Σ over routes  m_route     (each route its own weights)</p>
+
+    <p>
+      <strong>FUSE</strong> is easy: along a route there are only ever two vectors to blend: one
+      middle and its one source, because a foreign key points to exactly one row. Two vectors, so a
+      learnable weighted sum suffices.
+    </p>
+
+    <p>
+      <strong>AGGR</strong> is where the driver gets to choose. Hamilton isn't on one route: he
+      hears the race through the standings bridge, the race again through the results hub, and his
+      constructor through that same hub. Three fused messages arriving at once. How should he weigh
+      them? That question has a famous answer, <strong>attention</strong>, and it's four small
+      steps:
+    </p>
+
+    <ol>
+      <li>The driver forms a <strong>query</strong>, each message forms a <strong>key</strong>. Neither is the raw vector: each is passed through its own small learnable matrix. Those matrices are what training tunes: they're how the model learns what "relevant" means.</li>
+      <li><strong>Score</strong> each message by how well its key lines up with the query, a dot product.</li>
+      <li><strong>Softmax</strong> the scores into weights: raise e to each, divide by the total. Positive, summing to one.</li>
+      <li>The answer is those weights times the messages themselves, the <strong>values</strong>.</li>
+    </ol>
+
+    <figure class="slide">
+      <img src="../assets/relgnn/09-attn.png" alt="Scores 2, 0, 1 becoming e-to-the-s 7.39, 1.00, 2.72, normalising to weights 0.67, 0.09, 0.24.">
+      <figcaption>
+        Scores [2, 0, 1] → e^s [7.39, 1.00, 2.72] → weights [0.67, 0.09, 0.24]. And there's the
+        payoff against chapter one: back there the far race was <span class="accent">frozen at 1/6
+        by distance</span> and nothing could move it. Here the weight is
+        <strong>chosen from content</strong>: two-thirds for the route that matters. Frozen by
+        distance, versus chosen by relevance.
+      </figcaption>
+    </figure>
+
+    <p>
+      Equation 7 adds one safeguard that's easy to skim past: <strong>every route gets its own
+      weight matrices</strong>. The race through the bridge and the race through the hub are learned
+      separately, so the model can trust one and distrust the other, and the two never blur into
+      one mush.
+    </p>
+
+    <figure class="slide">
+      <img src="../assets/relgnn/10-layer.png" alt="A four-line recipe card: list the routes into dst; FUSE mid and src along each; attend with dst as query; sum routes with distinct weights.">
+      <figcaption>
+        One RelGNN layer, in one breath. It does in a single hop what standard message passing
+        needed two tangled hops to fumble.
+      </figcaption>
+    </figure>
+
+    <div class="exercise">
+      <h4>Try these before chapter three</h4>
+      <ol>
+        <li>By hand: <span class="math">W1 = I</span>, <span class="math">W2 = 2I</span>, <span class="math">h_mid = [1,3]</span>, <span class="math">h_src = [2,1]</span>. What is <span class="math">W1·h_mid + W2·h_src</span>?</li>
+        <li>How many atomic routes does a table with four foreign keys create?</li>
+        <li><strong>Place a bet.</strong> RelGNN has two new ideas: the atomic routes, and the attention on top. Which one actually earns the accuracy? Write it down now.</li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- ============================================================ -->
+  <section class="chapter" id="ch3">
+    <p class="chapter-tag">Chapter three</p>
+    <h2>One layer by hand, and does it hold up?</h2>
+
+    <p>
+      Answers: the fuse is <span class="math">[1,3] + [4,2] = [5,5]</span>. Four keys give
+      <span class="math">4 × 3 = 12</span> routes. The bet stays open until the ablation below,
+      and the result surprised me.
+    </p>
+
+    <h3>One full update, every number visible</h3>
+
+    <p>
+      Two rules of the game. We use 2-D embeddings so a vector fits on a line, and we take every
+      weight matrix to be the identity, so FUSE becomes plain addition and the projections pass
+      values through. Real RelGNN learns these; setting them to identity mostly changes how
+      <em>sharply</em> the attention concentrates, not the steps.
+    </p>
+
+    <p class="mathblock">Hamilton starts at  h = [1, 0]
+
+route: races → standings → drivers, arriving twice
+   A:  Monaco      [2,0]   via  s1 [0,1]
+   B:  Silverstone [0,2]   via  s2 [1,0]</p>
+
+    <figure class="slide">
+      <img src="../assets/relgnn/11-walk-fuse.png" alt="Step one, FUSE: fuse A equals [0,1] plus [2,0] equals [2,1]; fuse B equals [1,0] plus [0,2] equals [1,2].">
+      <figcaption><strong>Step 1: fuse each arrival.</strong> Middle plus source, since the weights are the identity.</figcaption>
+    </figure>
+
+    <p>
+      <strong>Step 2: score.</strong> Hamilton's query is his own vector, <span class="math">[1,0]</span>.
+      Score each fused message by the dot product with the query, divided by the square root of the
+      dimension. That's the <em>scaled</em> in scaled dot-product attention, and it's there so
+      longer vectors don't blow the scores up.
+    </p>
+
+    <p class="mathblock">q·[2,1] = 2   →   2 / √2 = 1.41
+q·[1,2] = 1   →   1 / √2 = 0.71</p>
+
+    <figure class="slide">
+      <img src="../assets/relgnn/12-walk-softmax.png" alt="Step three, softmax: e to the 1.41 is 4.10, e to the 0.71 is 2.03, sum 6.13, giving alpha of 0.67 and 0.33.">
+      <figcaption>
+        <strong>Step 3: softmax.</strong> Hamilton puts two-thirds of his attention on the Monaco
+        arrival, one-third on Silverstone.
+      </figcaption>
+    </figure>
+
+    <p class="mathblock">Step 4, blend:   0.67·[2,1] + 0.33·[1,2]  =  [1.67, 1.33]  =  m₁
+
+Step 5, eq 7: sum the routes and add the self-term ONCE:
+   m₁ = [1.67, 1.33]   races → standings
+   m₂ = [1.5,  0.5 ]   races → results
+   m₃ = [0.5,  1.0 ]   constructors → results
+   self = [1, 0]
+
+   h_Hamilton  =  [1,0] + [1.67,1.33] + [1.5,0.5] + [0.5,1.0]  =  [4.67, 2.83]</p>
+
+    <p>
+      Note that the self-term is added <em>once</em>, at the end, not stirred into every route
+      message, or Hamilton gets counted three times over. That's a detail I got wrong the first time
+      through.
+    </p>
+
+    <figure class="slide">
+      <img src="../assets/relgnn/13-walk-final.png" alt="Hamilton goes from [1, 0] to [4.67, 2.83].">
+      <figcaption>
+        Hamilton walked in as [1, 0], almost nothing, and walked out having pulled in his races
+        and his constructor, each weighted by how much it mattered, <strong>in a single hop</strong>.
+        No two-hop detour, no echo, no router drowning out the signal.
+      </figcaption>
+    </figure>
+
+    <h3>The scoreboard</h3>
+
+    <p>
+      The test is <a href="https://relbench.stanford.edu/">RelBench</a>: seven real relational
+      databases, thirty prediction tasks, three flavours: classification (ROC-AUC, higher better),
+      regression (mean absolute error, lower better), and recommendation (mean average precision,
+      higher better). Split by time, train on the past, test on the future: the leakage rule from
+      chapter one. The baseline that matters is a heterogeneous graph network: the two-hop crawler
+      this whole piece has been fixing.
+    </p>
+
+    <p>
+      Before looking, predict: RelGNN's advantage is handling bridges and hubs, so where should it
+      win biggest: databases full of tangled junction tables, or simple ones that are basically a
+      chain?
+    </p>
+
+    <figure class="slide">
+      <img src="../assets/relgnn/14-table1.png" alt="Table 1 classification results with the rel-f1 driver-top3 row highlighted at 85.69 versus 75.54, and schema thumbnails contrasting rel-f1's junction cluster with rel-amazon's chain.">
+      <figcaption>
+        On the Formula One database, predicting a top-three qualifier: <strong>85.69 vs 75.54,
+        +13%</strong>. On the simple chain databases the gains shrink toward zero. Exactly the
+        prediction: the more bridges and hubs, the bigger the win.
+      </figcaption>
+    </figure>
+
+    <p>
+      On regression, the headline of the paper: on the clinical-trial database, predicting a site's
+      success rate, error drops from <strong>0.400 to 0.301, a 25% improvement</strong>. On
+      recommendation, RelGNN is better than or equal to the baseline on every single task. Totalled
+      up: <strong>state of the art on 27 of 30 tasks, more than 4% better on 17 of them, up to
+      +25%</strong>.
+    </p>
+
+    <h3>The ablation, which is the real story</h3>
+
+    <p>
+      Now the bet. To settle it the authors build a crippled RelGNN: keep the atomic routes, rip out
+      the attention, replace it with the same dumb averaging the baseline uses. If attention is the
+      engine, this version should collapse.
+    </p>
+
+    <figure class="slide">
+      <img src="../assets/relgnn/15-ablation.png" alt="Table 5 ablation, with the last two columns, RelGNN and RelGNN without attention, bracketed and neck and neck.">
+      <figcaption>
+        It doesn't. Full RelGNN and RelGNN-without-attention are neck and neck: line after line the
+        difference is hundredths, and on several rows the version <em>without</em> attention wins.
+        Both clobber the baselines.
+      </figcaption>
+    </figure>
+
+    <p>
+      <strong>The gains come from the atomic routes, not the attention.</strong> From fixing the
+      plumbing so the right nodes talk in one clean hop. The attention just decides how loudly. And
+      the routes hold up whichever graph network you drop them into: GraphSAGE, GAT, GIN.
+    </p>
+
+    <p>
+      If I remember one thing from this paper, it's that: it wasn't a fancier aggregator that won.
+      It was respecting the structure of the database.
+    </p>
+
+    <h3>Two honest cracks</h3>
+
+    <p>
+      On one database, a question-and-answer network, RelGNN barely moves the needle, and the
+      reason is telling. That database has a table whose rows link to <em>other rows of the same
+      table</em>: posts linking to posts. Every route we built assumed a link joins two different
+      tables, a source type and a destination type. When a table points at itself, source and
+      destination are the same, and the neat bridge–hub picture blurs. The paper flags it as future
+      work and sketches a fix worth about +2%.
+    </p>
+
+    <p>
+      And on the clinical-trial tasks the results wobble, likely the small scoring head bolted on
+      the end that turns an embedding into a prediction, rather than the routes themselves.
+    </p>
+
+    <h3>Could you have invented it?</h3>
+
+    <figure class="slide">
+      <img src="../assets/relgnn/16-chain.png" alt="The six-link recap chain from database is a graph through to fuse, aggregate, sum over routes.">
+      <figcaption>Six ideas, each one forced by the last.</figcaption>
+    </figure>
+
+    <p>
+      A database is a graph. Its edges are only foreign keys, no verbs, so the unit is a pair, not
+      a triple. Many-to-many forces junction tables: bridges and hubs, routers carrying all the
+      traffic. Standard message passing crawls two hops through them and comes out redundant and
+      imbalanced. Fix it with atomic routes: the shortest one-hop paths, read straight off the
+      keys. Fuse the middle with the source, aggregate at the destination, sum over routes with
+      separate weights. That's the whole paper.
+    </p>
+
+    <div class="exercise">
+      <h4>Capstone</h4>
+      <p>
+        Take a database you actually know: your company's, a game's, anything with a few linked
+        tables.
+      </p>
+      <ol>
+        <li>Draw its schema and mark every bridge and hub.</li>
+        <li>List its atomic routes straight off the foreign keys.</li>
+        <li>Pick one node and write the shape of a single composite update for it: fuse, attend, sum.</li>
+      </ol>
+      <p>If you can do that, you don't just understand this paper; you can teach it.</p>
+    </div>
+  </section>
+
+  <hr>
+
+  <p class="small muted">
+    Paper: <a href="https://arxiv.org/abs/2502.06784">RelGNN: Composite Message Passing for Relational Deep Learning</a>,
+    Chen et al., ICML 2025. Figures are stills I built while working through it.
+    Corrections very welcome:
+    <a href="mailto:surajprasad8977@gmail.com">surajprasad8977@gmail.com</a>.
+  </p>
+
+</article>
+</body>
+</html>

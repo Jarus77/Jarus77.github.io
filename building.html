@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Building &middot; Suraj Prasad</title>
+<meta name="description" content="Suraj Prasad on building companies and tools: Manthana, Srota, Markdrop, Entrepreneur First, and a thesis about what enterprises should get for their tokens.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400&display=swap">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="assets/profile.jpg">
+</head>
+
+<body>
+<article class="essay">
+
+  <p class="subnav">
+    <a href="./">Home</a><span class="sep">/</span>
+    <a href="writing/">Writing</a><span class="sep">/</span>
+    <a href="book.html">Book</a><span class="sep">/</span>
+    <a href="poetry.html">Poetry</a><span class="sep">/</span>
+    <span class="here">Building</span><span class="sep">/</span>
+    <a href="music.html">Music</a><span class="sep">/</span>
+    <a href="reading.html">Reading</a>
+  </p>
+
+  <h1>Building</h1>
+  <p class="lede">
+    Everything I've built has come out of the same loop: notice something that should exist,
+    build the smallest version of it, put it in front of someone, find out I was wrong about
+    half of it. This page is that loop: where it started, what I'm building now, and what I
+    actually think about startups.
+  </p>
+
+  <h2>The thesis</h2>
+
+  <p>
+    Enterprises are about to spend an enormous amount of money on tokens. Almost all of that
+    spend evaporates. A model answers a question, one person reads the answer, and nothing about
+    the organisation is permanently better for it. Next quarter someone else asks the same
+    question, and the company pays for it again.
+  </p>
+
+  <p>
+    <strong>My thesis is that the value of a token is not what it produces in the moment, but
+    what it leaves behind.</strong> The frontier model itself is not where I can add anything;
+    the labs will keep making it better. The frontier for an <em>enterprise</em> is the ecosystem
+    around the model: what gets captured, what gets remembered, what gets evaluated, and what
+    gets reused. A company that keeps its exhaust (the decisions, the failures, the conventions,
+    the reasoning behind them) compounds. A company that doesn't is renting intelligence
+    forever, at full price, every time.
+  </p>
+
+  <p>
+    So the thing I want to build is the layer that makes every token an enterprise spends leave a
+    durable asset behind. Not a wrapper. The ecosystem: capture, memory, retrieval, evaluation,
+    and the trust boundary that makes any of it legal to run inside a real company.
+  </p>
+
+  <h2>What I'm building now</h2>
+
+  <h3>Manthana</h3>
+
+  <p>
+    <em>Manthana</em> is the churning, the process that turns an undifferentiated ocean into
+    something you can actually use. It is my attempt at the memory layer of that thesis, aimed
+    first at engineering organisations, because that's where AI agents already generate the most
+    exhaust and where almost none of it is kept.
+  </p>
+
+  <p>
+    Engineers now run coding agents all day. Every one of those sessions contains a decision, a
+    gotcha, a convention, a dead end someone else on the team is going to walk into next month.
+    Today all of it is thrown away when the terminal closes. Manthana captures those sessions
+    locally, compacts them into digests, and, only for what the engineer releases, syncs them
+    into an organisational knowledge base that anyone on the team can actually query and get a
+    grounded, cited answer from.
+  </p>
+
+  <p>
+    The hard part was never the summarisation. It was the trust boundary, and that's most of what
+    the system is:
+  </p>
+
+  <ul>
+    <li>Personal-mode sessions <strong>never</strong> leave the laptop, enforced at one chokepoint, with a test that fails the build if that ever changes.</li>
+    <li>Secrets are redacted before anything egresses.</li>
+    <li>Founder-level views are topic-level and de-identified behind a k-anonymity floor; person-level access exists but is audited.</li>
+    <li>Every answer is grounded in retrieved evidence with citations, or it doesn't get to be an answer.</li>
+  </ul>
+
+  <p>
+    I think this is the right order of operations for enterprise AI generally: <em>build the trust
+    boundary, then lean on the agent behind it.</em> Most products do the opposite and then
+    discover they cannot be deployed anywhere that matters.
+  </p>
+
+  <p>
+    It's open source and running in production, multi-tenant, with self-serve sign-up.
+    <a href="https://github.com/Jarus77/manthana">Code here.</a>
+  </p>
+
+  <h3>A recommendation engine</h3>
+
+  <div class="aside-note">
+    Suraj: this section is a placeholder. Tell me what the recommendation engine is
+    (who it's for, what it ranks, whether it's part of Manthana / Actioneer / separate) and
+    I'll write it properly, the way the Manthana section reads.
+  </div>
+
+  <p>
+    The other half of the thesis is prediction, not memory. An organisation's relational database
+    is the closest thing it has to ground truth, and it is still consumed almost entirely through
+    hand-built features and dashboards. I've been working on the recommendation and ranking side
+    of that: [what it does, who it serves, what makes it different].
+  </p>
+
+  <p>
+    It connects directly to the research I do on
+    <a href="./#research">relational foundation models</a>: if a model can predict over a schema
+    in context, the gap between "we have a database" and "we have a recommender" collapses from a
+    quarter of feature engineering to a prompt.
+  </p>
+
+  <h3>A growth OS</h3>
+
+  <p>
+    This one started as a personal problem. I build things and then don't sell them. Markdrop got
+    25,000 downloads mostly by accident; Srota found its users the same way. Distribution is the
+    part of the job I'm worst at, and, being honest about it, the part I like least.
+  </p>
+
+  <p>
+    So rather than resolve to try harder, I'm building something to do it for me: a
+    <strong>growth OS</strong>, a marketing and selling pipeline for user-generated content that
+    sits across Instagram, X, Facebook/Meta and LinkedIn through their APIs, and treats
+    distribution as one system instead of five tabs. Generate, adapt per platform, schedule,
+    publish, watch what actually lands, feed that back in.
+  </p>
+
+  <p>
+    It's the same thesis pointed at a different surface. An enterprise's tokens should leave
+    behind memory; a creator's or a founder's should leave behind <em>reach</em>, and today
+    almost none of that loop is closed. Every post is a one-off, the response data goes nowhere,
+    and the next post starts from zero. There's no reason a system that can write can't also learn
+    what worked.
+  </p>
+
+  <p class="small muted">
+    Early days. The hard parts, in the order I expect to hit them: each platform's API is a
+    different shape with a different rate limit and a different review process; "what worked" is
+    a much noisier signal than any benchmark I'm used to; and an agent with publish rights is a
+    genuinely risky thing to hand the keys to.
+  </p>
+
+  <h2>How I got here</h2>
+
+  <h3>Starting a lab instead of waiting for a seat in one</h3>
+  <p>
+    At IIT Bombay I co-founded <strong>Latent Space</strong>, an eight-person student AI lab
+    working on vision–language and multimodal models. We produced peer-reviewed work (CVPR and
+    AAAI) within a year of founding. The lesson wasn't about papers. It was that the permission
+    you're waiting for usually doesn't exist: the lab, the advisor, the funding, the title. You
+    can just start the thing and let the results argue for you.
+  </p>
+
+  <h3>Competitions as a forcing function</h3>
+  <p>
+    A real deadline with real judges compresses a year of learning into a month. Building a
+    real-time speech ↔ Indian Sign Language system for Smart India Hackathon 2024
+    (speech-to-text to translation to 3D avatar rendering, and the reverse path back) under a
+    hard latency budget taught me more about systems than any course did. We placed
+    <span class="accent">1st nationwide</span>. A similar sprint on 3D detection under sensor
+    failure put us <span class="accent">4th worldwide</span> at the ICRA 2024 RoboDrive Challenge.
+  </p>
+
+  <h3>Markdrop, or: open source as distribution</h3>
+  <p>
+    <a href="https://pypi.org/project/markdrop/"><strong>Markdrop</strong></a> started as a tool I
+    needed: turning PDFs into clean Markdown and HTML, with tables and figures surviving the trip
+    and LLM-written descriptions filling in for the non-textual parts. I put it on PyPI mostly to
+    stop emailing it to people. It now has 210+ stars and 25,000+ downloads.
+  </p>
+  <p>
+    It taught me something I keep re-learning: <strong>the smallest genuinely useful tool
+    out-distributes the ambitious platform, every time.</strong> Nobody adopts a vision. They
+    adopt a thing that solved their afternoon.
+  </p>
+
+  <h3>Entrepreneur First</h3>
+  <p>
+    I was selected into the <a href="https://www.joinef.com/">Entrepreneur First</a> founder cohort
+    in Bengaluru (under 3% acceptance) and spent mid-2025 there as a solo founder, prototyping
+    across agentic document parsing and multimodal workflows and doing structured customer
+    discovery.
+  </p>
+  <p>
+    I did not come out of it with a company, and I think that was the correct outcome. What EF
+    actually gave me was the habit of <em>testing the belief before building the product</em>,
+    the same instinct I now apply to research, where I pre-register a go/no-go threshold and kill
+    the direction when the evidence says to. I've killed two research bets that way this year. It
+    is much cheaper to be wrong on paper than in a codebase.
+  </p>
+
+  <h3>Srota: shipping alone, all the way to a user</h3>
+  <p>
+    <a href="https://www.susrota.com/"><strong>Srota</strong></a> is a privacy-first macOS
+    dictation app I designed, built and shipped solo: native Swift/SwiftUI/AppKit, global hotkeys,
+    system-wide paste, and speech inference running <strong>entirely on-device</strong> at
+    sub-130&nbsp;ms end to end. It has 100+ active users. There's a personalization layer that
+    learns your vocabulary and corrections without a single audio frame leaving your machine.
+  </p>
+  <p>
+    Shipping to real users is a different discipline from shipping to a benchmark. A benchmark
+    forgives a 5% failure rate. A user notices the one time in twenty that the hotkey doesn't
+    fire, and never trusts it again.
+  </p>
+  <p>
+    Srota is also where my research and my building met: the open-source
+    <a href="https://huggingface.co/moorlee/qwen3-asr-0.6b-hinglish">Hinglish ASR model</a> came
+    out of wanting the app to work for how Indians actually talk, which is to say, in two
+    languages at once, mid-sentence.
+  </p>
+
+  <h3>Research inside a company</h3>
+  <p>
+    At <a href="https://actioneer.com/">Actioneer</a> I built SCRIBE, a three-stage agent for
+    data-analysis tasks that ranked <span class="accent">#1 on DataAgentBench</span>. Doing
+    research with a product on the other end of it changes what you optimise. A benchmark is a
+    useful spec right up until it becomes the goal. A meaningful share of the remaining failures
+    on that leaderboard turned out to be broken ground truths and validator artifacts, not agent
+    failures. Knowing the difference is most of the job.
+  </p>
+
+  <h2>What I actually think about startups</h2>
+
+  <p class="small muted">
+    (These are opinions, held with varying confidence, and I expect to disagree with some of them
+    in a year.)
+  </p>
+
+  <ul>
+    <li>
+      <strong>Pre-register your go/no-go.</strong> Decide what result would make you stop
+      <em>before</em> you run the experiment or build the feature. Otherwise you will find a
+      reading of the data that lets you keep going, because you always can.
+    </li>
+    <li>
+      <strong>The hard problem is almost never the architecture.</strong> Across text-to-SQL RL,
+      ASR fine-tuning, and agent design, the lever has consistently been data and evaluation. A
+      21.79pp swing from training-data composition alone; two research directions killed by an
+      honest measurement. Nobody's architecture diagram did that.
+    </li>
+    <li>
+      <strong>Build the trust boundary first.</strong> For anything touching enterprise data, the
+      constraint is not capability, it's permission. Products that bolt privacy on afterwards
+      don't get deployed.
+    </li>
+    <li>
+      <strong>Ship the smallest useful thing.</strong> Markdrop got 25,000 downloads for solving
+      one afternoon's problem. Distribution follows usefulness, not ambition.
+    </li>
+    <li>
+      <strong>Measure what you're going to claim.</strong> If you say you beat a baseline,
+      reproduce that baseline yourself first. I reproduced OmniSQL-7B within 0.5pt before touching
+      RL, and it changed what I believed about my own numbers.
+    </li>
+    <li>
+      <strong>Being wrong quickly is the entire skill.</strong> EF didn't give me a company. It
+      gave me a much shorter loop between believing something and finding out.
+    </li>
+  </ul>
+
+  <h2>Open questions I'm sitting with</h2>
+  <ul>
+    <li>What's the right unit of organisational memory: a document, a decision, a note with a lifecycle? I don't think anyone knows yet, and I'd rather settle it with an evaluation than an argument.</li>
+    <li>Does an enterprise actually want its exhaust kept, or does it want plausible deniability? The honest answer might be different by department.</li>
+    <li>How much of "agent capability" is really just retrieval and evaluation quality wearing a costume?</li>
+  </ul>
+
+  <hr>
+
+  <p class="small muted">
+    If you're building in this space, whether enterprise memory, relational prediction or
+    on-device speech, I'd like to talk:
+    <a href="mailto:surajprasad8977@gmail.com">surajprasad8977@gmail.com</a>.
+  </p>
+
+</article>
+</body>
+</html>

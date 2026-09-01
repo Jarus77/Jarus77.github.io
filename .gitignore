@@ -1,0 +1,17 @@
+# OS / editor
+.DS_Store
+.claude/
+
+# Private drafts. These are personal writing, not website source.
+# They are NOT linked from any page, and GitHub Pages would serve them
+# as raw public URLs. Keep them out of the repo entirely.
+book-1.md
+poetry.md
+playbook-for-falling-in-love-again.md
+rough-notes.md
+building.md
+writing/problems-in-voice.md
+
+# Unused image originals (kept locally, not needed on the web)
+assets/profile-original.jpg
+assets/profile-2.jpg
