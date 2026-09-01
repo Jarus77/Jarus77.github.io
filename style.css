@@ -348,7 +348,11 @@ details.olds > summary:hover { text-decoration: underline; }
   border: 1px solid var(--rule);
   border-top: 3px solid var(--tc, var(--rule));
   border-radius: 4px;
-  overflow: hidden;
+  /* Cells are white-space:nowrap, so on a narrow screen a wide table must be
+     able to SCROLL. overflow:hidden here silently clipped the right-hand
+     columns on a phone, losing data rather than degrading. */
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .tbl-name {
