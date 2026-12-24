@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Suraj Prasad</title>
-  <meta name="description" content="I build AI agents and train speech models. Try Srota, listen to Srota-Turn, or read my notes on how models work.">
+  <meta name="description" content="I build AI agents and train speech models. Listen to Srota-Turn and read what I’ve learnt about small models, interpretability and running AI on a laptop.">
   <link rel="canonical" href="https://jarus77.github.io/">
   <meta property="og:title" content="Suraj Prasad">
   <meta property="og:description" content="I build AI agents and train speech models. Lately I’ve been trying to get voice agents to stop cutting me off.">
@@ -31,6 +31,7 @@
     <div class="intro">
       <h1>Hey, I’m <em>Suraj.</em></h1>
       <p>I build AI agents and train speech models. I made <a href="https://www.susrota.com/">Srota</a>, an offline dictation app for Mac. Over 7,000 people use it now.</p>
+      <p>Lately, I’ve been spending most of my time figuring out what smaller models can learn, what they actually learn, and how much of that we can run on a laptop.</p>
       <nav aria-label="Contact and profiles">
         <a href="mailto:surajprasad8977&#64;gmail.com" aria-label="Email Suraj Prasad">Email</a>
         <a href="assets/cv.pdf" type="application/pdf">CV</a>
@@ -75,30 +76,35 @@
       <p>Every 80 ms the model listens to both sides of the call and scores how likely the speaker is to be done. The score was 0.014 after “like” and 0.626 after “pupils”. The cutoff for replying was 0.31.</p>
       <p>One speaker from <a href="https://huggingface.co/datasets/otoearth/otoSpeech-full-duplex-task-oriented-20h">otoearth’s otoSpeech</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>), trimmed and converted to MP3. <a href="https://huggingface.co/Suraj527/srota-turn#see-it-on-a-real-call">Watch the full demo</a>.</p>
     </details>
+    <p>On my M1 Mac, switching to 8-bit weights cut each step from about 65&nbsp;ms to <a href="https://huggingface.co/Suraj527/srota-turn/blob/main/TECHNICAL.md">30–40&nbsp;ms</a>. I also checked how many interruptions I’d miss if I <a href="assets/srota-turn-replay.pdf" type="application/pdf">read every other score</a> (PDF).</p>
   </section>
 
   <section id="research" aria-labelledby="work-title">
     <h2 id="work-title">A few other things I’ve worked on</h2>
     <dl class="projects">
       <div>
-        <dt>MATS</dt>
-        <dd>I worked with <a href="https://www.matsprogram.org/mentor/neel">Neel Nanda</a> (Google DeepMind). We gave Gemini 400 WorkspaceBench prompts without Qwen’s activations. It still got 89% right by solving the prompts again.</dd>
+        <dt><a href="https://x.com/SurajPrasad527/status/2126145364499804235">MATS</a></dt>
+        <dd>I worked with <a href="https://www.matsprogram.org/mentor/neel">Neel Nanda</a> (Google DeepMind). We could tell from the outputs of two activation readers whether Qwen was inside a quoted string. The readers themselves rarely said so. <a href="https://github.com/Jarus77/mats-nla-workspace" aria-label="MATS research code">Code</a></dd>
+      </div>
+      <div>
+        <dt><a href="https://huggingface.co/moorlee/qwen3-asr-0.6b-hinglish" aria-label="Hinglish ASR model, Srota">Hinglish</a></dt>
+        <dd>I trained a speech model on Hinglish tutorials. It got worse at transcribing conversations. Mixing in just over five hours of conversation brought the word error rate 8.88 percentage points below the base model’s. <a href="https://github.com/Suraj-gameramp/qwen-0.6b-hinglish" aria-label="Hinglish ASR code">Code</a></dd>
+      </div>
+      <div>
+        <dt><a href="https://drive.google.com/file/d/1nrLrFbl82aXqyPiAWtIF_lI60hSdKMwU/view?usp=sharing">RelBench</a></dt>
+        <dd>We asked a model to predict clinical trial outcomes. In 72.4% of the test cases, the answer was already in the context. Once we fixed the sampler and retrained, AUROC fell from 0.931 to 0.702.</dd>
       </div>
       <div>
         <dt><a href="https://github.com/Suraj-gameramp/scribe-dab">SCRIBE</a></dt>
-        <dd>At <a href="https://actioneer.com/">Actioneer</a>, I built a data agent that figures out the database schema as it goes. It <a href="https://github.com/ucbepic/DataAgentBench/pull/67">ranked first on DataAgentBench</a> in June 2026.</dd>
-      </div>
-      <div>
-        <dt><a href="https://github.com/Jarus77/markdrop">Markdrop</a></dt>
-        <dd>We built a <a href="https://pypi.org/project/markdrop/">Python library</a> to pull text, tables and figures out of PDFs. It’s had over 30,000 downloads.</dd>
+        <dd>At <a href="https://actioneer.com/">Actioneer</a>, I built a data agent that figures out the database schema as it goes. It <a href="https://github.com/ucbepic/DataAgentBench/commit/00c3c184e15ca64b803bf94067ad3a72e7fcf419">ranked first on DataAgentBench</a> in June 2026 with 81.85% stratified pass@1.</dd>
       </div>
     </dl>
     <details class="more">
       <summary>More projects</summary>
       <dl class="projects">
         <div>
-          <dt><a href="https://huggingface.co/moorlee/qwen3-asr-0.6b-hinglish">Hinglish ASR</a></dt>
-          <dd>Training on tutorials made the model worse at transcribing conversations. Adding five hours of actual conversations fixed it. <a href="https://github.com/Suraj-gameramp/qwen-0.6b-hinglish">Code</a></dd>
+          <dt><a href="https://github.com/Jarus77/markdrop">Markdrop</a></dt>
+          <dd>We built a <a href="https://pypi.org/project/markdrop/">Python library</a> to pull text, tables and figures out of PDFs. It’s had over 30,000 downloads.</dd>
         </div>
         <div>
           <dt><a href="https://github.com/Suraj-gameramp/bird-factory">Text-to-SQL</a></dt>
